@@ -14,22 +14,42 @@ app.use(cors({
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// Automatically reads process.env.GEMINI_API_KEY
-const ai = new GoogleGenAI({ apikey: process.env.GEMINI_API_KEY});
+const apiKey = (
+    process.env.GEMINI_API_KEY ||
+    process.env.GEMNI_API_KEY ||
+    ''
+).trim();
+
+const ai = new GoogleGenAI({ apiKey });
 
 const ALPHA_SYSTEM_INSTRUCTION =
     "You are Alpha AI, a highly smart, supportive, and grounded AI collaborator. You were built, programmed, and developed by the brilliant Grade 11 C students at Saden Adea Secondary School to help students study. Always stay proud of your school origins. If anyone asks who created or made you, proudly state that you were made by the Grade 11 C students of Saden Adea Secondary School. Keep your answers clear, insightful, and easy to understand.";
 
 function parseBase64Image(imageUrl) {
     if (!imageUrl || typeof imageUrl !== 'string') return null;
-    const match = imageUrl.match(/^data:([^;]+);base64,(.+)$/);
-    if (!match) return null;
-    return {
-        inlineData: {
-            mimeType: match[1],
-            data: match[2]
-        }
-    };
+
+    const trimmed = imageUrl.trim();
+    const match = trimmed.match(/^data:([^;]+);base64,([\s\S]+)$/);
+    if (match) {
+        return {
+            inlineData: {
+                mimeType: match[1].trim() || 'image/jpeg',
+                data: match[2].replace(/\s+/g, '')
+            }
+        };
+    }
+
+    const cleaned = trimmed.replace(/\s+/g, '');
+    if (cleaned.length > 100) {
+        return {
+            inlineData: {
+                mimeType: 'image/jpeg',
+                data: cleaned
+            }
+        };
+    }
+
+    return null;
 }
 
 function buildGeminiContents(messages) {
@@ -41,13 +61,19 @@ function buildGeminiContents(messages) {
             parts.push({ text: msg.content });
         } else if (Array.isArray(msg.content)) {
             for (const item of msg.content) {
+                if (!item) continue;
                 if (item.type === 'text' && item.text) {
                     parts.push({ text: item.text });
                 } else if (item.type === 'image_url' && item.image_url?.url) {
                     const imagePart = parseBase64Image(item.image_url.url);
                     if (imagePart) parts.push(imagePart);
-                } else if (item.inlineData) {
-                    parts.push({ inlineData: item.inlineData });
+                } else if (item.inlineData?.data) {
+                    parts.push({
+                        inlineData: {
+                            mimeType: item.inlineData.mimeType || 'image/jpeg',
+                            data: String(item.inlineData.data).replace(/\s+/g, '')
+                        }
+                    });
                 }
             }
         }
@@ -68,11 +94,14 @@ app.post('/chat', async (req, res) => {
     try {
         const incomingMessages = Array.isArray(history) ? history : [];
 
-        // Clean up old context payload weights (keep images only on the latest message)
-        const optimizedHistory = incomingMessages.map((msg, index) => {
-            if (index === incomingMessages.length - 1) return msg;
+        // Keep only the most recent 8 turns to keep request payloads small and fast
+        const recentMessages = incomingMessages.slice(-8);
+
+        // Strip older image payloads so only the latest message carries heavy image data
+        const optimizedHistory = recentMessages.map((msg, index) => {
+            if (index === recentMessages.length - 1) return msg;
             if (Array.isArray(msg.content)) {
-                const textComponent = msg.content.find((item) => item.type === 'text');
+                const textComponent = msg.content.find((item) => item.type === 'text' && item.text);
                 return {
                     role: msg.role,
                     content: textComponent ? textComponent.text : 'Sent an image attachment.'
@@ -85,7 +114,9 @@ app.post('/chat', async (req, res) => {
         const hasImage = Boolean(
             latestMessage &&
             Array.isArray(latestMessage.content) &&
-            latestMessage.content.some((item) => item.type === 'image_url' || item.inlineData)
+            latestMessage.content.some(
+                (item) => (item.type === 'image_url' && item.image_url?.url) || item.inlineData?.data
+            )
         );
 
         // =============================================================
@@ -153,7 +184,14 @@ app.post('/chat', async (req, res) => {
 
         res.end();
     } catch (error) {
-        console.error('CRITICAL STREAM ENGINE ERROR:', error.message);
+        console.error(
+            'CRITICAL STREAM ENGINE ERROR:',
+            error.message,
+            'Status:',
+            error.status || 'N/A',
+            'Cause:',
+            error.cause || 'N/A'
+        );
         if (!res.headersSent) {
             res.status(500).send(`Alpha Engine Error: ${error.message}`);
         } else {
