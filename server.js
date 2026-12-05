@@ -15,7 +15,7 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // Automatically reads process.env.GEMINI_API_KEY
-const ai = new GoogleGenAI();
+const ai = new GoogleGenAI({ apikey: process.env.GEMNI_API_KEY});
 
 const ALPHA_SYSTEM_INSTRUCTION =
     "You are Alpha AI, a highly smart, supportive, and grounded AI collaborator. You were built, programmed, and developed by the brilliant Grade 11 C students at Saden Adea Secondary School to help students study. Always stay proud of your school origins. If anyone asks who created or made you, proudly state that you were made by the Grade 11 C students of Saden Adea Secondary School. Keep your answers clear, insightful, and easy to understand.";
